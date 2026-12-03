@@ -1,6 +1,6 @@
 # Onboarding review: Deepak
 
-Task 1: Install and use faultgate following the README, and record where a new user gets struck.
+Task 1: Install and use faultgate following the README, and record where a new user gets stuck.
 
 ## 1. Environment:
 - OS: Windows 11 Home Single Language, version 10.0.26200
@@ -15,13 +15,13 @@ Things to mention:
 ## 2. Time to first working check
 
 - Start: 17:11:05
-- First sucessful 'faultgate check': between 17:30:34 and 17:31:26, about 20 minutes in total.
+- First successful `faultgate check`: between 17:30:34 and 17:31:26, about 20 minutes in total.
 - About 15 minutes went on working out that 'examples/' is only in the cloned repo.
 
 ## 3. Commands run and actual output
 
 ### Install and version
-'''
+```
 (.venv) PS C:\Users\Deepak Babu P K> pip install faultgate
 Requirement already satisfied: faultgate in .\.venv\Lib\site-packages (0.4.1)
 Requirement already satisfied: pydantic>=2 in .\.venv\Lib\site-packages (from faultgate) (2.14.1)
@@ -105,22 +105,22 @@ wrong_answer     golden Answered, but the expected answer is not in the final an
 truncation       golden Answer has the head of the expected token but not the whole token (needs --golden).
 wrong_direction  judge  Agent searched the dependency chain backwards on a multi-hop task.
 outcome          outcome The user's own evaluator marked the scenario failed (needs --outcomes).
-'''
+```
 
 ### README first example, before cloning
 
-'''
+```
 PS C:\Users\Deepak Babu P K> faultgate check examples/traces.json
 >> 
 note: wrong_direction skipped — it needs a judge (--judge laya | litellm:<model>); see README for each judge's measured κ
 note: wrong_answer skipped — it needs --golden golden.json (expected answers)
 note: truncation skipped — it needs --golden golden.json (expected answers)
 faultgate: no such file: examples\traces.json
-'''
+```
 
-### README first example, after 'git clone and 'cd faultgate'
+### README first example, after `git clone` and `cd faultgate`
 
-'''
+```
 PS C:\Users\Deepak Babu P K\faultgate> faultgate check examples/traces.json                                      
 >> 
 note: wrong_direction skipped — it needs a judge (--judge laya | litellm:<model>); see README for each judge's measured κ
@@ -135,19 +135,19 @@ fc2cdab304bd  FAIL 1.00         ok   1.00         ok   1.00         ok   1.00   
 2ab3b6c1e891  ok   1.00         ok   1.00         ok   1.00         ok   1.00         ok   1.00         ok   1.00       
 
 2/5 traces failed · search_loop=1, abstention=1, policy=0, repeated_call=0, unrecovered_tool_error=0, context_overflow=0 · judge none · 0.0s
-'''
+```
 
 ### Precheck
 
-'''
+```
 PS C:\Users\Deepak Babu P K\faultgate> faultgate precheck examples/formats/langfuse.json --sample 0              
 >> 
 precheck: OK · format langfuse · checked 1 of 1 traces · 2 tool steps read · 0 error(s), 0 warning(s)
-'''
+```
 
 ### Policy
 
-'''
+```
 PS C:\Users\Deepak Babu P K\faultgate> faultgate check examples/traces.json --policy examples/policy_support.json 
 >> 
 note: wrong_direction skipped — it needs a judge (--judge laya | litellm:<model>); see README for each judge's measured κ
@@ -162,11 +162,11 @@ fc2cdab304bd  FAIL 1.00         ok   1.00         FAIL 1.00         ok   1.00   
 2ab3b6c1e891  ok   1.00         ok   1.00         FAIL 1.00         ok   1.00         ok   1.00         ok   1.00       
 
 5/5 traces failed · search_loop=1, abstention=1, policy=5, repeated_call=0, unrecovered_tool_error=0, context_overflow=0 · judge none · 0.0s
-'''
+```
 
 ### Baseline and gate
 
-'''
+```
 PS C:\dev\test\faultgate> faultgate baseline examples/gate/baseline_glm_run1.json examples/gate/baseline_glm_run2.json --out band.json
 >> 
 note: wrong_direction skipped — it needs a judge (--judge laya | litellm:<model>); see README for each judge's measured κ
@@ -221,11 +221,11 @@ regressions (clean in every baseline, not now): r-0208, r-0214, r-0216, r-0224, 
 (.venv) PS C:\dev\test\faultgate> echo $LASTEXITCODE
 >> 
 1
-'''
+```
 
 ### Golden section
 
-'''
+```
 PS C:\dev\test\faultgate> faultgate baseline examples/gate/baseline_glm_run1.json examples/gate/baseline_glm_run2.json --golden examples/gate/golden.json --out band.json
 >> 
 note: wrong_direction skipped — it needs a judge (--judge laya | litellm:<model>); see README for each judge's measured κ
@@ -318,7 +318,7 @@ gate: FAIL · clean rate 0.40 vs band [0.80, 0.87] from 2 baseline runs · fail 
 regressions (clean in every baseline, not now): r-0214, r-0242, r-0258, r-0279, r-0292, r-0307, r-0318, r-0320, r-0324, r-0330, r-0349, r-0350
 (.venv) PS C:\dev\test\faultgate> echo $LASTEXITCODE
 1
-'''
+```
 
 ## 4. What worked
 
@@ -356,3 +356,36 @@ I haven't found the reason for this policy failure.
 1. **Add a Quickstart that includes the clone.** For example: install, `git clone` the repo, `cd faultgate`.
 2. **Add a short Windows/PowerShell note**: use `$LASTEXITCODE` instead of `echo $?`.
 3. **Explain the output once.** Say what the number next to each result means, what the `skipped` notes mean, and where failure reasons appear. Printing the first reason in the terminal when a policy check fails would remove the main point of confusion.
+
+## 8. Retest on 0.5.0
+
+The sections above describe 0.4.1. I repeated the three problems on 0.5.0, the latest version on PyPI.
+
+- Date: 3 December 2026
+- OS and shell: Windows 11, Windows PowerShell 5.1
+- Python: 3.14.0, new virtual environment, `pip install --no-cache-dir faultgate`
+- Examples: from a clone of `main` at `5b091d1`
+
+| Check | Result on 0.5.0 | Exit code |
+|---|---|---|
+| Problem 1: `faultgate check examples/traces.json` without a clone | Still happens: `no such file: examples\traces.json` | 2 |
+| Same command inside the clone | Works: 2/5 traces failed, as in the README | 1 |
+| `faultgate precheck examples/traces.json` inside the clone | OK, 5 of 5 traces, 31 tool steps read | 0 |
+| Problem 2: `baseline_glm_run*.json` in PowerShell | Still happens: `no such file: examples\gate\baseline_glm_run*.json` | 2 |
+| Problem 3: `--policy examples/policy_support.json` | Still happens: 5/5 fail, no reason in the terminal | 1 |
+| `precheck` on the Braintrust, Langfuse, LangSmith and OpenInference examples | All OK, 2 tool steps read in each | 0 |
+
+### Reason for Problem 3
+
+The policy result is correct. The reasons are in the JSON report, not in the terminal:
+
+```powershell
+faultgate check examples/traces.json --policy examples/policy_support.json --json report.json
+```
+
+The report says, for example, `step 1: tool 'search' not in allowlist`. `policy_support.json` is a customer-support policy, and the sample traces come from a retrieval agent that uses tools the policy does not allow. A new user cannot see this from the terminal output.
+
+## 9. Other things noticed
+
+- **v0.5.1 is not on PyPI.** GitHub has a v0.5.1 release, but PyPI's latest version is 0.5.0. The [publish run](https://github.com/Faultline-lab/faultgate/actions/runs/44379704013) failed at "Check release version". That step requires the tag to match `pyproject.toml`, which still says 0.5.0 at that tag. A maintainer needs to decide whether 0.5.1 should go to PyPI.
+- **Community files are missing.** The repository has no `CONTRIBUTING.md`, Code of Conduct, issue templates or pull request template.
