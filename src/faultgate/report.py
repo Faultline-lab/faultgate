@@ -72,6 +72,10 @@ def markdown(report: Report, gate: dict[str, Any] | None, band: dict[str, Any] |
     lines.append(f"{len(report.failed_traces)}/{n} traces failed · judge {report.judge} · redaction {report.redaction}")
     if report.outcome is not None:
         lines += ["", _outcome_line(report.outcome, markdown=True)]
+    if report.answer_contract_coverage:
+        lines += ["", "### Answer contract coverage", "", "| check | evaluated | not evaluated | violations |", "|---|---:|---:|---:|"]
+        for check, c in report.answer_contract_coverage.items():
+            lines.append(f"| {_cell(check)} | {c['evaluated']} | {c['not_evaluated']} | {c['violations']} |")
     lines += ["", "| check | fired |", "|---|---|"]
     lines += [f"| {_cell(c)} | {k} |" for c, k in report.fired.items()]
     violations = gate["policy_violations"] if gate else report.fired_on("policy")

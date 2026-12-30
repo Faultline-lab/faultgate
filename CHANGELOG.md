@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Detect anchored SQL diagnostic strings from known SQL tools even when wrapper spans report success; retain recovered-error behavior.
+- Add opt-in scenario-keyed answer contracts for correctness, scope, injection-success markers and disclosure canaries. Report evaluated versus not-evaluated decisions; default check selection is unchanged.
+
 ## 0.5.0 — 2026-11-13
 
 `faultgate compare`: is the new model better or worse? One command over the runs both sides already produced, one verdict, no LLM judge, nothing leaves the machine.

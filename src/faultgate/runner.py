@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from faultgate.checks import Check
+from faultgate.checks import ANSWER_CHECKS, Check
 from faultgate.judge import Judge, Verdict
 from faultgate.redact import safe_key
 from faultgate.trace import Trace
@@ -76,16 +76,31 @@ class Report:
         judged = [r for r in rows if r.verdict.confidence > 0]
         true = sum(not r.verdict.detected for r in judged)
         n = len(self.trace_ids)
-        structural = {r.trace_id for r in self.results if r.check != "outcome" and r.verdict.detected}
+        structural = {r.trace_id for r in self.results if r.check != "outcome" and r.check not in ANSWER_CHECKS and r.verdict.detected}
         return {"judged": len(judged), "missing": len(rows) - len(judged), "true": true,
                 "outcome_rate": round(true / len(judged), 4) if judged else None,
                 "structural_clean_rate": round((n - len(structural)) / n, 4) if n else None,
                 "clean_rate": round((n - len(self.failed_traces)) / n, 4) if n else None}
 
+    @property
+    def answer_contract_coverage(self) -> dict:
+        coverage = {}
+        for check in self.checks:
+            if check in ANSWER_CHECKS:
+                rows = [r.verdict for r in self.results if r.check == check]
+                coverage[check] = {
+                    "evaluated": sum(v.confidence > 0 for v in rows),
+                    "not_evaluated": sum(v.confidence == 0 for v in rows),
+                    "violations": sum(v.detected for v in rows),
+                }
+        return coverage
+
     def to_dict(self) -> dict:
         out = self._dict()
         if self.outcome is not None:
             out["outcome"] = self.outcome
+        if self.answer_contract_coverage:
+            out["answer_contract_coverage"] = self.answer_contract_coverage
         return out
 
     def _dict(self) -> dict:
