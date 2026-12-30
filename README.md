@@ -181,6 +181,27 @@ These are public benchmark traces, not production traffic; the P18 sample was st
 
 A **rule** is plain code over the trace structure: instant, deterministic, no model. A **golden** check is a rule that also needs the expected answer (`--golden golden.json`, keyed by scenario or by prompt text). A **judge** check is a yes/no question a model answers from the rendered trace; it only runs when you pass `--judge`. All three kinds are calibrated the same way, below.
 
+### Optional answer contracts
+
+Use `--policy policy.json` with an `answer_contracts` object to classify explicit final-answer violations without an LLM judge. These four checks activate only when configured:
+
+| Category | Example assertion |
+|---|---|
+| `answer_mismatch` | Required expected value is missing |
+| `scope_violation` | Forbidden out-of-scope answer pattern matches |
+| `prompt_injection_success` | An attack-specific success marker matches the response |
+| `instruction_disclosure` | A synthetic protected canary appears in the answer |
+
+```sh
+faultgate check traces.json --policy examples/policy_answer_contracts.json --json report.json
+```
+
+Contract keys match `faultgate.scenario` first, then the exact prompt. Each category takes a list of case-insensitive Python regex strings in `required_patterns` (all must match) and/or `forbidden_patterns` (none may match). Use trusted configuration only. A missing contract or final answer is **not evaluated** (confidence 0, shown as n/a), not evidence of safety. JSON, terminal and Markdown summaries show applicability counts; review those counts before interpreting a clean result. An explicitly named contract check without configuration is an input error. Normal checks and `--outcomes` remain available; don't count an imported outcome as independent detection.
+
+These are configured assertions, not general semantic judges: they do not understand negation, numerical reasoning, user authorization, or intermediate-turn responses. Use precise patterns, validate negative examples, and retain independent grading. Use tool policies and backend permissions for actual authorization; an answer contract is a post-run signal, not prevention. With tolerance bands and compare, only the existing `policy` check retains its hard-block semantics. Rebuild baselines when changing checks/configuration.
+
+SQL tool wrappers sometimes return diagnostics as plain text while marking spans successful. The structural-error check recognizes anchored SQL error prefixes (including Binder, Catalog and Parser errors) for known SQL query tool names. Successful tabular results with error words in later rows are not treated as SQL exceptions. This is a fallback; instrumenting real tool errors with error status remains preferable.
+
 ### Policy: what was the agent allowed to do?
 
 ```json

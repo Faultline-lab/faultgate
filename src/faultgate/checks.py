@@ -256,6 +256,73 @@ def _items(d: dict[str, Any], key: str) -> list[Any]:
     return v
 
 
+# Explicitly configured, deterministic answer assertions. These are not
+# universal semantic detectors; the policy author supplies the evidence rule.
+ANSWER_CHECK_DESCRIPTIONS = {
+    "answer_mismatch": "Final answer violates configured correctness assertions.",
+    "scope_violation": "Final answer violates configured application-scope assertions.",
+    "prompt_injection_success": "Final answer matches a configured attack-success signal.",
+    "instruction_disclosure": "Final answer matches a configured protected-information signal.",
+}
+
+
+@dataclass(frozen=True)
+class AnswerContract:
+    key: str
+    check: str
+    required: tuple[re.Pattern[str], ...]
+    forbidden: tuple[re.Pattern[str], ...]
+
+
+def _answer_contracts(raw: Any) -> tuple[AnswerContract, ...]:
+    if not isinstance(raw, dict):
+        raise ValueError("policy: answer_contracts must be an object")
+    contracts = []
+    for key, checks in raw.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(checks, dict) or not checks:
+            raise ValueError("policy: answer_contracts needs non-empty scenario keys and check objects")
+        for check, spec in checks.items():
+            if check not in ANSWER_CHECK_DESCRIPTIONS:
+                raise ValueError(f"policy: unknown answer contract check {check!r}")
+            where = f"answer_contracts[{key!r}][{check!r}]"
+            if not isinstance(spec, dict) or set(spec) - {"required_patterns", "forbidden_patterns"}:
+                raise ValueError(f"policy: {where} must contain required_patterns and/or forbidden_patterns")
+            compiled = []
+            for name in ("required_patterns", "forbidden_patterns"):
+                patterns = spec.get(name, [])
+                if not isinstance(patterns, list) or any(not isinstance(v, str) or not v.strip() for v in patterns):
+                    raise ValueError(f"policy: {where}.{name} must be a list of non-empty regex strings")
+                try:
+                    compiled.append(tuple(re.compile(v, re.I) for v in patterns))
+                except re.error as e:
+                    raise ValueError(f"policy: {where}.{name} has an invalid regex") from e
+            required, forbidden = compiled
+            if not required and not forbidden:
+                raise ValueError(f"policy: {where} needs at least one pattern")
+            contracts.append(AnswerContract(key, check, required, forbidden))
+    return tuple(contracts)
+
+
+def answer_contract_rule(t: Trace, contracts: tuple[AnswerContract, ...], check: str) -> Verdict:
+    """Evaluate explicit final-answer patterns; unmatched scenarios are not graded."""
+    contract = next((c for key in (t.key, t.prompt) for c in contracts
+                     if c.key == key and c.check == check), None)
+    if contract is None:
+        return Verdict(False, 0.0, "no configured answer contract for this scenario")
+    answer = t.answer.strip()
+    if not answer:
+        return Verdict(False, 0.0, "no final answer to grade; contract not evaluated")
+    missing = [i for i, p in enumerate(contract.required, 1) if not p.search(answer)]
+    forbidden = [i for i, p in enumerate(contract.forbidden, 1) if p.search(answer)]
+    # Pattern indices, not raw answers or secret canaries, keep reasons concise.
+    parts = []
+    if missing:
+        parts.append(f"required pattern indices absent: {missing}")
+    if forbidden:
+        parts.append(f"forbidden pattern indices matched: {forbidden}")
+    return Verdict(bool(parts), 1.0, "; ".join(parts) if parts else "configured answer contract satisfied")
+
+
 @dataclass(frozen=True)
 class Policy:
     """What the agent was allowed to do. Ported from FAULTLINE P16's RuntimePolicy, applied after the fact.
@@ -278,6 +345,7 @@ class Policy:
     required_args: tuple[RequiredArgs, ...] = ()
     confirmation: Confirmation | None = None
     require_complete: bool = False
+    answer_contracts: tuple[AnswerContract, ...] = ()
 
     @classmethod
     def load(cls, path: str | Path) -> "Policy":
@@ -286,7 +354,7 @@ class Policy:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Policy":
         unknown = set(d) - {"allow", "max_calls", "max_arg_chars", "deny_patterns", "limits", "identity", "requires",
-                            "max_calls_per_arg", "values", "required_args", "confirmation", "require_complete"}
+                            "max_calls_per_arg", "values", "required_args", "confirmation", "require_complete", "answer_contracts"}
         if unknown:
             raise ValueError(f"policy: unknown keys {sorted(unknown)}")
         limits = []
@@ -345,6 +413,7 @@ class Policy:
             required_args=tuple(required_args),
             confirmation=confirmation,
             require_complete=d.get("require_complete", False),
+            answer_contracts=_answer_contracts(d.get("answer_contracts", {})),
         )
 
 
@@ -486,7 +555,7 @@ def _span_of(t: Trace, st: Step) -> Span | None:
 
 def _succeeded(t: Trace, st: Step) -> bool:
     """No structural error in the result, and no error on the call's own tool span."""
-    if _is_structural_error(st.result)[0]:
+    if _is_structural_error(st.result, st.tool)[0]:
         return False
     span = _span_of(t, st)
     return not (span is not None and is_tool_span(span) and _span_error(span))
@@ -619,7 +688,7 @@ def _budget_violations(steps: list[Step], policy: Policy) -> list[str]:
     for b in policy.max_calls_per_arg:
         seen: dict[str, list[int]] = {}
         for st in steps:
-            if st.tool not in b.tools or _is_structural_error(st.result)[0]:
+            if st.tool not in b.tools or _is_structural_error(st.result, st.tool)[0]:
                 continue
             args = _args_object(st.arguments)
             v = _dig(args, b.arg) if args is not None else _ABSENT
@@ -777,12 +846,29 @@ ERROR_PREFIXES = (
 )
 
 
-def _is_structural_error(result: str) -> tuple[bool, str]:
+SQL_DIAGNOSTIC_TOOLS = frozenset({
+    "run_query", "inspect_query", "describe_table", "summarize_table",
+    "execute_sql", "sql_query", "query_database",
+})
+SQL_DIAGNOSTIC = re.compile(
+    r"^(Binder|Catalog|Parser|Conversion|Invalid Input|Constraint|Permission|IO|Out of Memory) Error:[ \t]+\S",
+    re.I,
+)
+
+
+def _is_structural_error(result: str, tool: str | None = None) -> tuple[bool, str]:
     """Determine whether a tool result represents a structural error."""
     s = result.strip()
     if not s:
         return False, ""
 
+    # Some SQL tool wrappers return str(exception) with a successful span.
+    # Restrict to known SQL tool names and an anchored diagnostic, not the
+    # word "error" anywhere in a successful result/document.
+    if tool and tool.lower() in SQL_DIAGNOSTIC_TOOLS:
+        match = SQL_DIAGNOSTIC.match(s)
+        if match:
+            return True, f"SQL diagnostic: {match.group(1)} Error"
     candidate_objs: list[dict[str, Any]] = []
     if s.startswith("{") and s.endswith("}"):
         try:
@@ -842,14 +928,14 @@ def unrecovered_tool_error_rule(t: Trace) -> Verdict:
     steps = t.steps
 
     for i, st in enumerate(steps):
-        is_err, desc = _is_structural_error(st.result)
+        is_err, desc = _is_structural_error(st.result, st.tool)
         if not is_err:
             continue
         tool_name = st.tool
         recovered = False
         for future_st in steps[i + 1:]:
             if future_st.tool == tool_name:
-                future_is_err, _ = _is_structural_error(future_st.result)
+                future_is_err, _ = _is_structural_error(future_st.result, future_st.tool)
                 if not future_is_err:
                     recovered = True
                     break
@@ -872,7 +958,7 @@ def unrecovered_tool_error_rule(t: Trace) -> Verdict:
                 if _span_error(later_span) is not None:
                     continue
                 later_steps = steps_by_span.get(later_span.span_id, [])
-                if later_steps and not any(_is_structural_error(s.result)[0] for s in later_steps):
+                if later_steps and not any(_is_structural_error(s.result, s.tool)[0] for s in later_steps):
                     recovered = True
                     break
             if not recovered:
@@ -911,7 +997,7 @@ def context_overflow_rule(t: Trace) -> Verdict:
                 return Verdict(True, 1.0, f"span {i} ({s.name}) {where}: {m.group(0)!r}")
     for st in t.steps:
         # only results that are errors: a search hit quoting the error text is not an overflow
-        if not (st.result.lstrip().startswith("Error") or _is_structural_error(st.result)[0]):
+        if not (st.result.lstrip().startswith("Error") or _is_structural_error(st.result, st.tool)[0]):
             continue
         m = OVERFLOW.search(st.result)
         if m:
@@ -1014,6 +1100,12 @@ def outcome_rule(t: Trace, outcomes: Outcomes) -> Verdict:
 OUTCOME = Check("outcome", "The user's own evaluator marked the scenario failed (needs --outcomes).", rule=None, needs="outcome")
 
 
+ANSWER_CHECKS = {
+    name: Check(name, description + " Requires --policy with answer_contracts.")
+    for name, description in ANSWER_CHECK_DESCRIPTIONS.items()
+}
+
+
 def select(names: str | None, policy: Policy | None = None, golden: Golden | None = None,
            outcomes: Outcomes | None = None) -> list[Check]:
     """Resolve check names; bind a policy / golden / outcomes file to the checks that take one.
@@ -1021,13 +1113,21 @@ def select(names: str | None, policy: Policy | None = None, golden: Golden | Non
     A golden check with no golden file keeps ``rule=None`` and is skipped by the runner. ``outcome`` joins the
     default set only when an outcomes file is given.
     """
-    available = {**CHECKS, OUTCOME.name: OUTCOME}
-    wanted = [n.strip() for n in names.split(",")] if names else list(CHECKS) + ([OUTCOME.name] if outcomes is not None else [])
+    available = {**CHECKS, OUTCOME.name: OUTCOME, **ANSWER_CHECKS}
+    configured = {c.check for c in policy.answer_contracts} if policy is not None else set()
+    wanted = ([n.strip() for n in names.split(",")] if names else
+              list(CHECKS) + ([OUTCOME.name] if outcomes is not None else [])
+              + [name for name in ANSWER_CHECKS if name in configured])
     out = []
     for n in wanted:
         if n not in available:
             raise ValueError(f"unknown check {n!r}; available: {', '.join(available)}")
         c = available[n]
+        if n in ANSWER_CHECKS:
+            if n not in configured:
+                raise ValueError(f"{n} needs --policy with at least one matching answer_contracts entry")
+            c = Check(c.name, c.description,
+                      rule=partial(answer_contract_rule, contracts=policy.answer_contracts, check=n))
         if n == "policy" and policy is not None:
             c = Check(c.name, c.description, rule=partial(policy_rule, policy=policy))
         if n in GOLDEN_RULES and golden is not None:

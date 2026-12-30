@@ -13,7 +13,7 @@ from pathlib import Path
 from faultgate import __version__
 from faultgate import band as bandmod
 from faultgate import compare as comparemod
-from faultgate.checks import CHECKS, OUTCOME, Golden, Outcomes, Policy, select
+from faultgate.checks import ANSWER_CHECKS, CHECKS, OUTCOME, Golden, Outcomes, Policy, select
 from faultgate.judge import JUDGE_SPECS, get_judge
 from faultgate.runner import Report
 from faultgate.runner import run as run_checks
@@ -32,8 +32,9 @@ def _table(report: Report) -> str:
     rows = [head, "-" * len(head)]
     for tid in report.trace_ids:
         cells = []
-        for v in report.for_trace(tid):
-            cells.append(f"{('FAIL' if v.detected else 'ok'):<5}{v.confidence:.2f}".ljust(16))
+        for check, v in zip(report.checks, report.for_trace(tid)):
+            label = "n/a" if check in ANSWER_CHECKS and v.confidence == 0 else ("FAIL" if v.detected else "ok")
+            cells.append(f"{label:<5}{v.confidence:.2f}".ljust(16))
         rows.append(f"{tid[:12]:<{width}}  " + "  ".join(cells))
     return "\n".join(rows)
 
@@ -103,6 +104,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"\n{len(report.failed_traces)}/{len(report.trace_ids)} traces failed · {fired} · judge {report.judge} · {elapsed:.1f}s")
     if report.outcome is not None:
         print(_outcome_line(report.outcome))
+    for check, coverage in report.answer_contract_coverage.items():
+        print(f"{check}: {coverage['evaluated']} evaluated · {coverage['not_evaluated']} not evaluated · {coverage['violations']} violations")
+        if not coverage["evaluated"]:
+            print(f"warning: {check} has no evaluated answers; no coverage established", file=sys.stderr)
     if judge and getattr(judge, "truncated", None):
         print(f"warning: {judge.truncated}/{judge.calls} judge calls exceeded Laya's 512-token context; those verdicts saw a truncated trace", file=sys.stderr)
 
@@ -328,7 +333,7 @@ def cmd_precheck(args: argparse.Namespace) -> int:
 
 
 def cmd_checks(_: argparse.Namespace) -> int:
-    for c in [*CHECKS.values(), OUTCOME]:
+    for c in [*CHECKS.values(), OUTCOME, *ANSWER_CHECKS.values()]:
         print(f"{c.name:<16} {c.kind:<6} {c.description}")
     return 0
 
